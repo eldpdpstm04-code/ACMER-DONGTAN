@@ -10,7 +10,7 @@
 (function () {
   'use strict';
 
-  var TEL = '1668-2927';
+  var TEL = '1566-3713';
 
   /* ── Google Form 접수 설정 ────────────────────────────────
      · 설문 ID   : 1227mxmmIdkSmlKo2bFxCJMWy8did87qtFduDLQy41fU
