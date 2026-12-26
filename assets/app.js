@@ -6,6 +6,10 @@
    3) 견본주택 방문예약 UI (4주 달력 · 30분 시간 슬롯)
    4) 새 Google Form([아크메르 동탄] 견본주택 방문예약 · 관심고객등록) 접수
       · 상동역 롯데캐슬 폼과는 완전히 분리된 전용 폼입니다.
+   5) V2 하이엔드 업그레이드
+      · UNIT PLAN 면적대별 큰 숫자 요약 카드 (17개 타입 데이터에서 자동 집계)
+      · HIGH-END LIFE 01~06 인터랙티브 선택 바 (이미지 크로스페이드)
+      · 첫 화면 핵심 혜택 팝업 + 오른쪽 3단 퀵 버튼
    ═════════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
@@ -178,6 +182,8 @@
     }).join('');
     siteplanImg.src = c.siteplan;
     siteplanImg.alt = c.name + ' 단지배치도';
+    /* 단지배치도 원본 비율(95번지 2000×1286 / 99번지 2000×1125)로 자리 확보 — 로딩 중 레이아웃 밀림 방지 */
+    siteplanImg.style.aspectRatio = v === '99' ? '2000 / 1125' : '2000 / 1286';
     siteplanBtn.setAttribute('aria-label', c.name + ' 단지배치도 크게 보기');
     siteplanBtn.setAttribute('data-zoom-index', String(c.galleryIndex));
     siteplanCaption.textContent = c.name + ' 단지배치도 · 이미지를 누르면 크게 볼 수 있습니다';
@@ -228,6 +234,7 @@
       b.addEventListener('click', function () {
         unitIndex = i;
         renderUnit();
+        syncUnitGroupActive();
       });
       typeTabs.appendChild(b);
     });
@@ -262,19 +269,25 @@
     unitCall.setAttribute('aria-label', unitComplex + '번지 ' + s.type + ' 잔여 동·호수 문의 대표번호 ' + TEL + ' 전화하기');
   }
 
+  function setUnitComplex(v) {
+    if (!UNITS[v]) return;
+    unitComplex = v;
+    unitIndex = 0;
+    $$('[data-unit-complex]').forEach(function (x) {
+      var on = x.getAttribute('data-unit-complex') === v;
+      x.classList.toggle('is-active', on);
+      x.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    renderUnitTabs();
+    renderUnit();
+    syncUnitGroupActive();
+  }
+
   $$('[data-unit-complex]').forEach(function (b) {
     b.addEventListener('click', function () {
       var v = b.getAttribute('data-unit-complex');
       if (v === unitComplex) return;
-      unitComplex = v;
-      unitIndex = 0;
-      $$('[data-unit-complex]').forEach(function (x) {
-        var on = x.getAttribute('data-unit-complex') === v;
-        x.classList.toggle('is-active', on);
-        x.setAttribute('aria-selected', on ? 'true' : 'false');
-      });
-      renderUnitTabs();
-      renderUnit();
+      setUnitComplex(v);
     });
   });
 
@@ -865,4 +878,434 @@
       else showErr('접수 중 문제가 발생했습니다. 전화로 문의해 주세요. ' + TEL);
     });
   });
+
+  /* ═════════════════════════════════════════════════════════
+     7) UNIT PLAN — 면적대별 큰 숫자 요약 카드
+        · UNITS(95번지 8 + 99번지 9 = 17타입)에서 세대수를 그대로 집계
+        · 카드/타입 칩 클릭 → 해당 평면도 탭·도면으로 바로 전환 + 이동
+     ═════════════════════════════════════════════════════════ */
+  var UNIT_GROUPS = [
+    { key: '84',  big: '84',      suffix: '㎡',        size: '',   link: '95:84C' },
+    { key: '99',  big: '99',      suffix: '㎡',        size: '',   link: '99:99A' },
+    { key: '116', big: '116',     suffix: '㎡',        size: '',   link: '95:116A' },
+    { key: '128', big: '128·129', suffix: '㎡',        size: 'sm', link: '95:128A' },
+    { key: 'PH',  big: 'PH',      suffix: '148~188㎡', size: 'ph', link: '95:PH184B' }
+  ];
+
+  function groupKeyOf(type) {
+    if (type.indexOf('PH') === 0) return 'PH';
+    var n = parseInt(type, 10);
+    if (n === 84) return '84';
+    if (n === 99) return '99';
+    if (n === 116) return '116';
+    return '128'; /* 128A · 129B */
+  }
+
+  function compactTypes(list) {
+    if (list.length < 2) return list.join('');
+    var prefix = list[0].replace(/[A-Z]$/, '');
+    var samePrefix = list.every(function (t) { return t.replace(/[A-Z]$/, '') === prefix; });
+    if (!samePrefix) return list.join('·');
+    return list[0] + '·' + list.slice(1).map(function (t) { return t.replace(prefix, ''); }).join('·');
+  }
+
+  function buildUnitGroups() {
+    var groups = {};
+    UNIT_GROUPS.forEach(function (g) { groups[g.key] = { def: g, count: 0, types: [] }; });
+    ['95', '99'].forEach(function (c) {
+      UNITS[c].forEach(function (u, i) {
+        var k = groupKeyOf(u.type);
+        if (!groups[k]) return;
+        groups[k].count += u.households;
+        groups[k].types.push({ complex: c, type: u.type, index: i, households: u.households });
+      });
+    });
+    return groups;
+  }
+
+  function typesLine(types) {
+    var byComplex = { '95': [], '99': [] };
+    types.forEach(function (t) { byComplex[t.complex].push(t.type); });
+    return ['95', '99'].filter(function (c) { return byComplex[c].length; }).map(function (c) {
+      return c + ' ' + compactTypes(byComplex[c]);
+    }).join(' / ');
+  }
+
+  var unitSummaryList = $('#unitSummaryList');
+  var unitDetail = $('#unitDetail');
+
+  function syncUnitGroupActive() {
+    if (!unitSummaryList) return;
+    var cur = UNITS[unitComplex] && UNITS[unitComplex][unitIndex];
+    if (!cur) return;
+    var key = groupKeyOf(cur.type);
+    var jump = unitComplex + ':' + cur.type;
+    $$('.us-card', unitSummaryList).forEach(function (card) {
+      var on = card.getAttribute('data-group') === key;
+      card.classList.toggle('is-active', on);
+      var main = $('.us-main', card);
+      if (main) main.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    $$('.us-chip', unitSummaryList).forEach(function (chip) {
+      chip.classList.toggle('is-active', chip.getAttribute('data-unit-jump') === jump);
+    });
+  }
+
+  function selectUnit(complex, type, opts) {
+    opts = opts || {};
+    var list = UNITS[complex];
+    if (!list) return false;
+    var idx = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].type === type) { idx = i; break; }
+    }
+    if (idx < 0) return false;
+    var complexChanged = complex !== unitComplex;
+    unitComplex = complex;
+    unitIndex = idx;
+    $$('[data-unit-complex]').forEach(function (x) {
+      var on = x.getAttribute('data-unit-complex') === complex;
+      x.classList.toggle('is-active', on);
+      x.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (complexChanged) renderUnitTabs();
+    renderUnit();
+    syncUnitGroupActive();
+    if (opts.scroll && unitDetail) {
+      try { unitDetail.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      catch (e) { try { unitDetail.scrollIntoView(); } catch (e2) {} }
+    }
+    return true;
+  }
+
+  function renderUnitSummary() {
+    if (!unitSummaryList) return;
+    var groups = buildUnitGroups();
+    unitSummaryList.innerHTML = '';
+    UNIT_GROUPS.forEach(function (g) {
+      var info = groups[g.key];
+      if (!info || !info.types.length) return;
+      var li = document.createElement('li');
+      li.className = 'us-card';
+      li.setAttribute('data-group', g.key);
+
+      var main = document.createElement('button');
+      main.type = 'button';
+      main.className = 'us-main';
+      main.setAttribute('data-unit-jump', g.link);
+      main.setAttribute('aria-pressed', 'false');
+      main.setAttribute('aria-label', (g.key === 'PH' ? '펜트하우스 ' : '전용 ' + g.big + '㎡ ') + info.count.toLocaleString('ko-KR') + '세대 — 대표 타입 평면도 보기');
+      main.innerHTML =
+        '<span class="us-area' + (g.size ? ' us-area--' + g.size : '') + '">' + g.big + '<small>' + g.suffix + '</small></span>' +
+        '<span class="us-meta"><span class="us-count">' + info.count.toLocaleString('ko-KR') + '<small>세대</small></span>' +
+        '<span class="us-typename">' + typesLine(info.types) + '</span></span>' +
+        '<span class="us-go" aria-hidden="true">→</span>';
+      li.appendChild(main);
+
+      var chips = document.createElement('div');
+      chips.className = 'us-chips';
+      info.types.forEach(function (t) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'us-chip';
+        chip.setAttribute('data-unit-jump', t.complex + ':' + t.type);
+        chip.setAttribute('aria-label', t.complex + '번지 ' + t.type + ' 타입 평면도 보기');
+        chip.innerHTML = '<em>' + t.complex + '</em>' + t.type;
+        chips.appendChild(chip);
+      });
+      li.appendChild(chips);
+      unitSummaryList.appendChild(li);
+    });
+    syncUnitGroupActive();
+  }
+
+  if (unitSummaryList) {
+    unitSummaryList.addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== unitSummaryList && !(el.getAttribute && el.getAttribute('data-unit-jump'))) {
+        el = el.parentElement;
+      }
+      if (!el || el === unitSummaryList) return;
+      var parts = el.getAttribute('data-unit-jump').split(':');
+      selectUnit(parts[0], parts[1], { scroll: true });
+    });
+  }
+
+  renderUnitSummary();
+
+  /* ═════════════════════════════════════════════════════════
+     8) HIGH-END LIFE — 01~06 인터랙티브 선택 바
+        · 페이지에 이미 있는 확인된 사실 + 실제 보유 이미지만 사용
+        · 데스크톱: 호버·클릭 전환 / 모바일: 탭하면 열리고 패널로 스크롤
+     ═════════════════════════════════════════════════════════ */
+  var HE_ITEMS = [
+    {
+      num: '01', en: 'LANDMARK LIFE',
+      ko: '동탄의 기준을 세우는 트윈 랜드마크',
+      img: './assets/hero-main-q9gsyyq4.jpg',
+      alt: '아크메르 동탄 단지 투시도 (CG 이미지로 실제와 차이가 있을 수 있습니다)',
+      frame: false,
+      points: [
+        '최고 49층 · 총 1,808세대 주상복합 (95번지 812세대 · 99번지 996세대)',
+        '95·99번지 두 단지가 하나로 이루는 동탄 하이엔드 랜드마크',
+        '95번지 지하 7층~지상 49층 3개동 / 99번지 지하 7층~지상 48층 4개동',
+        '2032년 1월 입주 예정'
+      ],
+      link: '#summary', linkText: '사업개요 보기'
+    },
+    {
+      num: '02', en: 'BRAND LIFE',
+      ko: '아크메르, 정점의 라이프',
+      img: './assets/acmer-day-n9vpmpnk.jpg',
+      alt: '아크메르 동탄 주간 투시도 (CG 이미지로 실제와 차이가 있을 수 있습니다)',
+      frame: false,
+      points: [
+        'Acme(정점)·Revolution·Richness·Rarity·Relax·Respect를 담은 브랜드',
+        '텍스타일 아티스트 자나이나 미레이로(Janaïna Milheiro)의 외관 디자인',
+        '마루·벽체·주방가구·수전까지 오리지널 유럽산 하이엔드 마감재',
+        '포스코이앤씨 시공'
+      ],
+      link: '#brand', linkText: '브랜드 스토리 보기'
+    },
+    {
+      num: '03', en: 'PARK LIFE',
+      ko: '센트럴파크와 반석산, 더블 파크 프리미엄',
+      img: './assets/aerial-bird-sym81j3a.jpg',
+      alt: '동탄 센트럴파크 전경 조감도 (CG 이미지로 실제와 차이가 있을 수 있습니다)',
+      frame: false,
+      points: [
+        '동탄 센트럴파크와 반석산 근린공원을 모두 마주하는 자리',
+        '일부 세대는 더블 파노라마 뷰를 누립니다',
+        '동탄1신도시 중심, 자연과 도심을 함께 누리는 위치'
+      ],
+      link: '#location', linkText: '입지환경 보기'
+    },
+    {
+      num: '04', en: 'CITY LIFE',
+      ko: '동탄 중심 입지, 누구보다 빠른 출퇴근',
+      img: './assets/avenue-watercolor-7zsxvskp.jpg',
+      alt: '아크메르 동탄과 반송역(예정)을 그린 수채화풍 조감 이미지',
+      frame: true,
+      points: [
+        '반송역(예정, 가칭) 직결 계획 추진 — 인허가 과정에서 변경·취소될 수 있습니다',
+        'GTX-A·SRT가 정차하는 동탄역 광역환승센터 생활권',
+        '삼성전자 화성캠퍼스 도보권 · 기흥캠퍼스도 인접한 직주근접 입지'
+      ],
+      link: '#location', linkText: '입지환경 보기'
+    },
+    {
+      num: '05', en: 'RESORT LIFE',
+      ko: '하루의 여가를 완성하는 하이엔드 커뮤니티',
+      img: './assets/community-95-a3p7ae6g.jpg',
+      alt: '아크메르 동탄 95 커뮤니티 배치 안내 이미지 (CG 이미지로 실제와 차이가 있을 수 있습니다)',
+      frame: true,
+      tall: true,
+      points: [
+        'GOLF & FITNESS — 피트니스센터 · 필라테스실 · 스트레칭실 · 골프연습장 · 스크린골프 · 퍼팅존 · 벙커존',
+        'WELLNESS & LOUNGE — 건식 사우나 · 게스트하우스 · 티하우스 · 휴게시설 · 테라스',
+        'EDUCATION — 작은도서관(북카페) · 프리미엄독서실 · 어린이집'
+      ],
+      link: '#community', linkText: '커뮤니티 보기'
+    },
+    {
+      num: '06', en: 'BENEFIT LIFE',
+      ko: '2027.01.03 선착순 동·호 지정계약',
+      img: './assets/acmer-dusk-bpgfve0c.jpg',
+      alt: '아크메르 동탄 석양 투시도 (CG 이미지로 실제와 차이가 있을 수 있습니다)',
+      frame: false,
+      points: [
+        '1차 계약금 1천만원 · 2027.01.03 전타입 선착순 동·호 지정계약 Coming Soon',
+        '청약통장 無 · 재당첨제한 無 · 주택수포함 無(청약시)',
+        '입주 전 전매 가능 (95번지 2029.11.03 이후 / 99번지 2029.11.04 이후)',
+        '실거주의무 미적용 (최초 계약자)'
+      ],
+      link: '#keypoint', linkText: '계약 혜택 보기'
+    }
+  ];
+
+  var heList = $('#heList');
+  var hePanel = $('#hePanel');
+  var heMedia = $('#heMedia');
+  var heImgA = $('#heImgA');
+  var heImgB = $('#heImgB');
+  var heCapNum = $('#heCapNum');
+  var heCapEn = $('#heCapEn');
+  var heInfoEn = $('#heInfoEn');
+  var heInfoTitle = $('#heInfoTitle');
+  var hePoints = $('#hePoints');
+  var heLink = $('#heLink');
+
+  var heIndex = 0;
+  var heFront = heImgA;
+  var heBack = heImgB;
+  var heButtons = [];
+
+  function preloadHeImages() {
+    HE_ITEMS.forEach(function (it) {
+      var img = new Image();
+      img.src = it.img;
+    });
+  }
+
+  function maybeScrollHePanel() {
+    if (!hePanel) return;
+    if (window.matchMedia && window.matchMedia('(min-width: 1024px)').matches) return;
+    var r = hePanel.getBoundingClientRect();
+    /* 모바일: 패널이 화면 아래로 잘려 있거나 거의 안 보이면 패널 시작 위치로 부드럽게 이동 */
+    if (r.top > window.innerHeight - 180 || r.bottom > window.innerHeight - 40 || r.bottom < 80) {
+      try { hePanel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+    }
+  }
+
+  function paintHe(i) {
+    var it = HE_ITEMS[i];
+    if (!it) return;
+    heButtons.forEach(function (b, k) {
+      var on = k === i;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (hePanel) {
+      hePanel.classList.toggle('he-panel--frame', !!it.frame);
+      hePanel.classList.toggle('he-panel--tall', !!it.tall);
+      hePanel.setAttribute('aria-labelledby', 'heTab' + i);
+    }
+    heCapNum.textContent = it.num;
+    heCapEn.textContent = it.en;
+    heInfoEn.textContent = it.en;
+    heInfoTitle.textContent = it.ko;
+    hePoints.innerHTML = it.points.map(function (p) { return '<li>' + p + '</li>'; }).join('');
+    heLink.setAttribute('href', it.link);
+    heLink.innerHTML = it.linkText + ' <span aria-hidden="true">→</span>';
+
+    /* 이미지 크로스페이드: 현재 레이어와 다음 레이어를 겹쳐 부드럽게 전환 */
+    var frontSrc = heFront.getAttribute('src') || '';
+    if (frontSrc !== it.img) {
+      heBack.src = it.img;
+      heBack.alt = it.alt;
+      heBack.removeAttribute('aria-hidden');
+      heBack.classList.add('is-on');
+      heFront.classList.remove('is-on');
+      heFront.setAttribute('aria-hidden', 'true');
+      var t = heFront; heFront = heBack; heBack = t;
+    } else {
+      heFront.alt = it.alt;
+    }
+  }
+
+  function activateHe(i, fromClick) {
+    if (!HE_ITEMS[i]) return;
+    if (i !== heIndex) {
+      heIndex = i;
+      paintHe(i);
+    }
+    if (fromClick) maybeScrollHePanel();
+  }
+
+  function renderHeList() {
+    if (!heList) return;
+    HE_ITEMS.forEach(function (it, i) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'he-item' + (i === 0 ? ' is-active' : '');
+      b.id = 'heTab' + i;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
+      b.setAttribute('aria-controls', 'hePanel');
+      b.setAttribute('aria-label', it.num + ' ' + it.en + ' — ' + it.ko);
+      b.innerHTML = '<span class="he-num">' + it.num + '</span>' +
+        '<span class="he-item-body"><span class="he-en">' + it.en + '</span><span class="he-ko">' + it.ko + '</span></span>' +
+        '<span class="he-arrow" aria-hidden="true">→</span>';
+      b.addEventListener('click', function () { activateHe(i, true); });
+      b.addEventListener('mouseenter', function () {
+        if (window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches) activateHe(i, false);
+      });
+      b.addEventListener('keydown', function (e) {
+        var next = -1;
+        if (e.key === 'ArrowDown') next = (i + 1) % HE_ITEMS.length;
+        else if (e.key === 'ArrowUp') next = (i - 1 + HE_ITEMS.length) % HE_ITEMS.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = HE_ITEMS.length - 1;
+        if (next >= 0) {
+          e.preventDefault();
+          activateHe(next, false);
+          if (heButtons[next]) heButtons[next].focus();
+        }
+      });
+      heList.appendChild(b);
+      heButtons.push(b);
+    });
+  }
+
+  if (heList && hePanel) {
+    renderHeList();
+    paintHe(0);
+    preloadHeImages();
+  }
+
+  /* ═════════════════════════════════════════════════════════
+     9) 첫 화면 핵심 혜택 팝업 · 오른쪽 3단 퀵 버튼
+        · localStorage 키 acmer_benefit_popup_hide_date = YYYY-MM-DD (KST)
+        · 같은 날에는 '오늘 하루 보지 않기' 후 다시 뜨지 않음
+        · 퀵 버튼의 [혜택]은 저장값과 무관하게 다시 열기
+     ═════════════════════════════════════════════════════════ */
+  var BPOP_KEY = 'acmer_benefit_popup_hide_date';
+  var bpop = $('#benefitPopup');
+  var bpopCta = $('#bpopCta');
+  var bpopX = $('#bpopX');
+  var bpopTodayBtn = $('#bpopToday');
+  var bpopCloseBtn = $('#bpopClose');
+  var quickBenefit = $('#quickBenefit');
+  var lastFocusBeforePopup = null;
+
+  function bpopTodayIso() { return isoOf(kstDate(0)); }
+  function bpopIsOpen() { return !!(bpop && !bpop.hidden); }
+
+  function openBenefitPopup() {
+    if (!bpop || bpopIsOpen()) return;
+    lastFocusBeforePopup = document.activeElement;
+    bpop.hidden = false;
+    document.body.classList.add('bpop-lock');
+    try { bpopCta.focus({ preventScroll: true }); } catch (e) {}
+  }
+
+  function closeBenefitPopup() {
+    if (!bpop || bpop.hidden) return;
+    bpop.hidden = true;
+    document.body.classList.remove('bpop-lock');
+    var prev = lastFocusBeforePopup;
+    lastFocusBeforePopup = null;
+    if (prev && prev.focus) {
+      try { prev.focus({ preventScroll: true }); } catch (e) {}
+    }
+  }
+
+  function bpopHiddenToday() {
+    try { return localStorage.getItem(BPOP_KEY) === bpopTodayIso(); }
+    catch (e) { return false; }
+  }
+
+  if (bpop) {
+    bpopX.addEventListener('click', closeBenefitPopup);
+    bpopCloseBtn.addEventListener('click', closeBenefitPopup);
+    bpopTodayBtn.addEventListener('click', function () {
+      try { localStorage.setItem(BPOP_KEY, bpopTodayIso()); } catch (e) {}
+      closeBenefitPopup();
+    });
+    bpop.addEventListener('click', function (e) { if (e.target === bpop) closeBenefitPopup(); });
+    bpopCta.addEventListener('click', function () {
+      closeBenefitPopup(); /* 기본 앵커(#register) 부드러운 스크롤은 그대로 진행 */
+    });
+    window.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && bpopIsOpen()) {
+        e.preventDefault();
+        closeBenefitPopup();
+      }
+    });
+    if (!bpopHiddenToday()) openBenefitPopup();
+  }
+
+  if (quickBenefit) {
+    quickBenefit.addEventListener('click', function () { openBenefitPopup(); });
+  }
 })();
