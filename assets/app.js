@@ -159,9 +159,12 @@
   var siteplanCaption = $('#siteplanCaption');
   var communityImg = $('#communityImg');
   var communityCap = $('#communityCap');
+  var communityZoomBtn = $('#communityZoomBtn');
+  var currentComplex = '95';
 
   function setComplex(v, opts) {
     if (!COMPLEX[v]) return;
+    currentComplex = v;
     opts = opts || {};
     $$('[data-complex-tab]').forEach(function (b) {
       var on = b.getAttribute('data-complex-tab') === v;
@@ -180,7 +183,10 @@
     siteplanCaption.textContent = c.name + ' 단지배치도 · 이미지를 누르면 크게 볼 수 있습니다';
     communityImg.src = c.community.src;
     communityImg.alt = c.community.alt;
-    communityCap.textContent = c.community.cap;
+    communityCap.textContent = c.community.cap + ' · 이미지를 누르면 크게 볼 수 있습니다';
+    if (communityZoomBtn) {
+      communityZoomBtn.setAttribute('aria-label', c.name + ' 커뮤니티 이미지 크게 보기');
+    }
     if (opts.scrollToSummary) {
       var target = document.getElementById('summary');
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -397,6 +403,20 @@
     });
   });
 
+  /* 커뮤니티 이미지 확대: 95 / 99번지 2장 모달로 연결 */
+  if (communityZoomBtn) {
+    communityZoomBtn.addEventListener('click', function () {
+      var items = ['95', '99'].map(function (k) {
+        return {
+          src: COMPLEX[k].community.src,
+          label: COMPLEX[k].name + ' 커뮤니티 안내',
+          alt: COMPLEX[k].community.alt
+        };
+      });
+      openZoom(items, currentComplex === '99' ? 1 : 0);
+    });
+  }
+
   /* 평면도 확대: 현재 단지 타입 목록 전체를 모달 아이템으로 구성 */
   unitImgBtn.addEventListener('click', function () {
     var list = UNITS[unitComplex];
@@ -604,6 +624,7 @@
   var calLabel = $('#calLabel');
   var calPrev = $('#calPrev');
   var calNext = $('#calNext');
+  var calNote = $('#calNote');
   var timeSlotsEl = $('#timeSlots');
   var chosenSlot = $('#chosenSlot');
   var reserveForm = $('#reserveForm');
@@ -618,13 +639,41 @@
   var msgEl = $('#reg-message');
   var agreeEl = $('#reg-agree');
 
+  function kstNowMins() {
+    var t = new Date(Date.now() + 9 * 3600 * 1000);
+    return t.getUTCHours() * 60 + t.getUTCMinutes();
+  }
+  function slotMins(t) {
+    var p = t.split(':');
+    return parseInt(p[0], 10) * 60 + parseInt(p[1], 10);
+  }
+  function availableSlots(dateIso) {
+    var todayIso = isoOf(kstDate(0));
+    if (dateIso !== todayIso) return TIME_SLOTS.slice();
+    var nowM = kstNowMins();
+    return TIME_SLOTS.filter(function (t) { return slotMins(t) > nowM; });
+  }
+
   var weekOffset = 0;
-  var selDate = isoOf(kstDate(1));   // 기본값: 내일 (오늘은 접수 마감)
-  var selTime = '10:00';
+  var initialToday = isoOf(kstDate(0));
+  var initialTodaySlots = availableSlots(initialToday);
+  var selDate = initialTodaySlots.length ? initialToday : isoOf(kstDate(1));
+  var selTime = initialTodaySlots.length ? initialTodaySlots[0] : '10:00';
 
   function renderCalendar() {
     var todayIso = isoOf(kstDate(0));
     var tomorrowIso = isoOf(kstDate(1));
+    var todaySlots = availableSlots(todayIso);
+    var todayClosed = todaySlots.length === 0;
+    if (selDate === todayIso && todayClosed) {
+      selDate = tomorrowIso;
+      selTime = '10:00';
+    }
+    if (calNote) {
+      calNote.textContent = todayClosed
+        ? '오늘 방문 접수는 마감되어 내일부터 고를 수 있습니다.'
+        : '당일 예약이 가능하며, 지난 시간은 자동으로 사라집니다.';
+    }
     var base = kstDate(weekOffset * 7);
     var y = base.getUTCFullYear();
     var m = base.getUTCMonth();
@@ -639,26 +688,30 @@
         var iso = isoOf(d);
         var dow = d.getUTCDay();
         var isToday = iso === todayIso;
+        var isClosed = isToday && todayClosed;
         var isSel = iso === selDate;
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'cal-day' + (dow === 6 ? ' sat' : dow === 0 ? ' sun' : '') + (isSel ? ' is-selected' : '');
-        b.disabled = isToday;
+        b.disabled = isClosed;
         b.setAttribute('aria-pressed', isSel ? 'true' : 'false');
-        b.setAttribute('aria-label', isToday ? '오늘은 방문 접수 마감' : fmtKo(iso) + ' 방문');
+        b.setAttribute('aria-label', isClosed ? '오늘은 방문 접수 마감' : fmtKo(iso) + ' 방문');
         var dowLabel = isToday ? '오늘' : iso === tomorrowIso ? '내일' : WEEK_KO[dow];
         var dowEl = document.createElement('span');
         dowEl.className = 'dow';
         dowEl.textContent = dowLabel;
         var numEl = document.createElement('span');
         numEl.className = 'num';
-        numEl.textContent = isToday ? '마감' : String(d.getUTCDate());
+        numEl.textContent = isClosed ? '마감' : String(d.getUTCDate());
         b.appendChild(dowEl);
         b.appendChild(numEl);
         b.addEventListener('click', function () {
-          if (isToday) return;
+          if (isClosed) return;
           selDate = iso;
+          var avail = availableSlots(selDate);
+          if (avail.indexOf(selTime) === -1) selTime = avail[0] || '10:00';
           renderCalendar();
+          renderTimes();
           updateChosen();
         });
         calDays.appendChild(b);
@@ -667,8 +720,14 @@
   }
 
   function renderTimes() {
+    var avail = availableSlots(selDate);
+    if (!avail.length) {
+      selDate = isoOf(kstDate(1));
+      avail = availableSlots(selDate);
+    }
+    if (avail.indexOf(selTime) === -1) selTime = avail[0];
     timeSlotsEl.innerHTML = '';
-    TIME_SLOTS.forEach(function (t) {
+    avail.forEach(function (t) {
       var on = t === selTime;
       var b = document.createElement('button');
       b.type = 'button';
@@ -701,6 +760,13 @@
   renderCalendar();
   renderTimes();
   updateChosen();
+
+  /* 당일 지난 시간 자동 제거 (1분마다 현재 시각 기준 갱신) */
+  setInterval(function () {
+    renderCalendar();
+    renderTimes();
+    updateChosen();
+  }, 60 * 1000);
 
   function showErr(msg) {
     reserveErr.textContent = msg;
